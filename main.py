@@ -1,6 +1,6 @@
 ﻿from typing import Any
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Header, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -313,3 +313,72 @@ def login(payload: AuthCredentials):
         )
 
 
+
+
+# BE-03 STAGE 2: PUBLIC AND PROTECTED ROUTES
+
+# PUBLIC ROUTE
+@app.get("/public/info")
+def public_info():
+    return {
+        "message": "Welcome stranger! This info is public."
+    }
+
+
+# BE-03 STAGE 3: VERIFY JWT TOKEN WITH SUPABASE
+
+@app.get("/protected/profile")
+def protected_profile(
+    authorization: str | None = Header(default=None)
+):
+    # Check the Authorization header
+    if not authorization:
+        return JSONResponse(
+            status_code=401,
+            content={"error": "Access token required"}
+        )
+
+    # Extract Bearer token
+    parts = authorization.strip().split()
+
+    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1]:
+        return JSONResponse(
+            status_code=401,
+            content={"error": "Access token required"}
+        )
+
+    token = parts[1]
+
+    try:
+        # Ask Supabase to verify the JWT
+        response = supabase.auth.get_user(token)
+        user = response.user
+
+        if user is None:
+            return JSONResponse(
+                status_code=401,
+                content={"error": "Invalid or expired token"}
+            )
+
+        created_at = getattr(user, "created_at", None)
+
+        if hasattr(created_at, "isoformat"):
+            created_at = created_at.isoformat()
+
+        return {
+            "id": str(user.id),
+            "email": user.email,
+            "created_at": created_at
+        }
+
+    except (AuthApiError, AuthError):
+        return JSONResponse(
+            status_code=401,
+            content={"error": "Invalid or expired token"}
+        )
+
+    except Exception:
+        return JSONResponse(
+            status_code=502,
+            content={"error": "Authentication service unavailable"}
+        )

@@ -388,3 +388,18 @@ Learned how to containerize a FastAPI application, configure environment variabl
 
 Supabase email confirmation was disabled temporarily for local testing. Re-enable it before using this project with real users.
 
+
+### Stage 2 - Public and Protected Routes
+
+- Added GET /public/info for public access.
+- Added GET /protected/profile.
+- Added Bearer token extraction.
+- Missing or incorrectly formatted tokens return HTTP 401.
+
+### Stage 3 - JWT Verification
+
+- Verified access tokens using Supabase Auth get_user().
+- Valid tokens return user ID, email and account creation date.
+- Invalid or expired tokens return HTTP 401.
+- Tested valid, invalid and missing token scenarios.
+
