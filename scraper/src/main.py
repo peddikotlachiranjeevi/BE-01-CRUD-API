@@ -1,22 +1,24 @@
 ﻿"""
 BE-05: The Polite Scraper
-Stage 1: Fetch and cache the first catalogue page.
+Stage 2: Discover books from the first three catalogue pages.
 """
 
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urljoin
 
 import requests
+from bs4 import BeautifulSoup
 
 
 SCRAPER_DIR = Path(__file__).resolve().parents[1]
 CACHE_DIR = SCRAPER_DIR / "cache"
-CACHE_FILE = CACHE_DIR / "catalogue-page-1.html"
 
 PAGE_URL = "https://books.toscrape.com/"
 TIMEOUT_SECONDS = 15
 MIN_REQUEST_INTERVAL = 0.5
+MAX_CATALOGUE_PAGES = 3
 
 USER_AGENT = (
     "FlyRankInternship-A9/1.0 "
@@ -27,7 +29,7 @@ _last_request_finished = None
 
 
 def fetch_or_load(url: str, cache_file: Path) -> bytes:
-    """Load cached HTML or fetch it once and save it."""
+    """Load cached HTML or fetch it and save it."""
 
     global _last_request_finished
 
@@ -37,7 +39,6 @@ def fetch_or_load(url: str, cache_file: Path) -> bytes:
         print(f"response_size_bytes: {len(html_content)}")
         return html_content
 
-    # Keep at least 0.5 seconds between real requests.
     if _last_request_finished is not None:
         elapsed = time.monotonic() - _last_request_finished
         remaining = MIN_REQUEST_INTERVAL - elapsed
@@ -45,19 +46,16 @@ def fetch_or_load(url: str, cache_file: Path) -> bytes:
         if remaining > 0:
             time.sleep(remaining)
 
-    headers = {"User-Agent": USER_AGENT}
-
     print(f"FETCH: {url}")
 
     response = requests.get(
         url,
-        headers=headers,
+        headers={"User-Agent": USER_AGENT},
         timeout=TIMEOUT_SECONDS,
     )
 
     _last_request_finished = time.monotonic()
 
-    # Accept only HTTP 200.
     if response.status_code != 200:
         raise requests.HTTPError(
             f"Expected HTTP 200 but received {response.status_code}",
@@ -71,20 +69,88 @@ def fetch_or_load(url: str, cache_file: Path) -> bytes:
 
     print(f"HTTP status: {response.status_code}")
     print(f"response_size_bytes: {len(html_content)}")
-    print(f"Cached file: {cache_file.relative_to(SCRAPER_DIR)}")
 
     return html_content
 
 
+def discover_books() -> tuple[int, list[str]]:
+    """Follow the catalogue's own Next links for three pages."""
+
+    catalogue_url = PAGE_URL
+    discovered_urls = []
+    catalogue_pages = 0
+
+    for page_number in range(1, MAX_CATALOGUE_PAGES + 1):
+        cache_file = CACHE_DIR / f"catalogue-page-{page_number}.html"
+
+        html_content = fetch_or_load(catalogue_url, cache_file)
+        soup = BeautifulSoup(html_content, "html.parser")
+
+        book_links = soup.select("article.product_pod h3 a")
+        page_urls = []
+
+        for link in book_links:
+            href = link.get("href")
+
+            if href:
+                absolute_url = urljoin(catalogue_url, href)
+                page_urls.append(absolute_url)
+
+        discovered_urls.extend(page_urls)
+        catalogue_pages += 1
+
+        print(
+            f"catalogue_page_{page_number}_books={len(page_urls)}"
+        )
+
+        if page_number < MAX_CATALOGUE_PAGES:
+            next_link = soup.select_one("li.next a")
+
+            if not next_link or not next_link.get("href"):
+                raise RuntimeError(
+                    f"Next link not found on catalogue page {page_number}"
+                )
+
+            catalogue_url = urljoin(
+                catalogue_url,
+                next_link["href"],
+            )
+
+    # Preserve order while removing duplicate URLs.
+    unique_urls = list(dict.fromkeys(discovered_urls))
+
+    return catalogue_pages, unique_urls
+
+
 def main():
     print("BE-05 Polite Scraper")
-    print("Stage 1: Fetch and cache HTML")
+    print("Stage 2: Discover three catalogue pages")
 
     try:
-        fetch_or_load(PAGE_URL, CACHE_FILE)
-        print("Stage 1 fetch completed successfully.")
+        catalogue_pages, unique_urls = discover_books()
 
-    except (requests.RequestException, OSError) as error:
+        print("\n--- STAGE 2 CHECKPOINT ---")
+        print(f"catalogue_pages={catalogue_pages}")
+        print(f"discovered={len(unique_urls)}")
+        print(f"unique_urls={len(unique_urls)}")
+
+        if catalogue_pages != 3 or len(unique_urls) != 60:
+            print(
+                "WARNING: Expected 3 catalogue pages "
+                "and 60 unique book URLs."
+            )
+        else:
+            print("Stage 2 discovery completed successfully.")
+
+        print("\nFirst three discovered URLs:")
+        for url in unique_urls[:3]:
+            print(url)
+
+    except (
+        requests.RequestException,
+        OSError,
+        RuntimeError,
+    ) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         raise SystemExit(1)
 
