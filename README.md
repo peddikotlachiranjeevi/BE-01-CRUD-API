@@ -415,3 +415,14 @@ Supabase email confirmation was disabled temporarily for local testing. Re-enabl
 - Valid authentication tested on profile and dashboard.
 - Signup, login, profile, dashboard and logout tested successfully.
 
+
+### Stage 5 - Swagger UI Bearer Authentication
+
+- Configured FastAPI HTTPBearer security.
+- Added Swagger Authorize functionality.
+- Protected endpoints display lock icons.
+- Tested profile and dashboard through Swagger UI.
+- Saved Swagger authentication screenshot.
+
+![Swagger Authentication Screenshot](swagger-auth-screenshot.png)
+
