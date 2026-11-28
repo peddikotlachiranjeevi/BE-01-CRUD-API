@@ -1,14 +1,16 @@
 ﻿from typing import Any
+import httpx
 
-from fastapi import FastAPI, Header, Request, Response
+from fastapi import Depends, FastAPI, Header, Request, Response
 from fastapi.exceptions import RequestValidationError
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from supabase_auth.errors import AuthApiError, AuthError
 
 from database import initialize_database
 from repository import SQLiteTaskRepository, TaskRepository
-from supabase_client import supabase
+from supabase_client import SUPABASE_KEY, SUPABASE_URL, supabase
 
 
 initialize_database()
@@ -324,61 +326,150 @@ def public_info():
         "message": "Welcome stranger! This info is public."
     }
 
+# BE-03 STAGE 4: REUSABLE AUTHENTICATION DEPENDENCY
 
-# BE-03 STAGE 3: VERIFY JWT TOKEN WITH SUPABASE
+bearer_scheme = HTTPBearer(auto_error=False)
 
-@app.get("/protected/profile")
-def protected_profile(
-    authorization: str | None = Header(default=None)
+
+class AuthenticationError(Exception):
+
+    def __init__(self, status_code: int, message: str):
+        self.status_code = status_code
+        self.message = message
+
+
+@app.exception_handler(AuthenticationError)
+async def authentication_exception_handler(
+    request: Request,
+    exc: AuthenticationError
 ):
-    # Check the Authorization header
-    if not authorization:
-        return JSONResponse(
-            status_code=401,
-            content={"error": "Access token required"}
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": exc.message},
+        headers={"WWW-Authenticate": "Bearer"}
+        if exc.status_code == 401 else None
+    )
+
+
+# REUSABLE AUTHENTICATION DEPENDENCY
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme)
+):
+    if (
+        credentials is None
+        or credentials.scheme.lower() != "bearer"
+        or not credentials.credentials.strip()
+    ):
+        raise AuthenticationError(
+            401,
+            "Access token required"
         )
 
-    # Extract Bearer token
-    parts = authorization.strip().split()
-
-    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1]:
-        return JSONResponse(
-            status_code=401,
-            content={"error": "Access token required"}
-        )
-
-    token = parts[1]
+    token = credentials.credentials.strip()
 
     try:
-        # Ask Supabase to verify the JWT
         response = supabase.auth.get_user(token)
         user = response.user
 
         if user is None:
-            return JSONResponse(
-                status_code=401,
-                content={"error": "Invalid or expired token"}
+            raise AuthenticationError(
+                401,
+                "Invalid or expired token"
             )
 
-        created_at = getattr(user, "created_at", None)
-
-        if hasattr(created_at, "isoformat"):
-            created_at = created_at.isoformat()
-
         return {
-            "id": str(user.id),
-            "email": user.email,
-            "created_at": created_at
+            "user": user,
+            "access_token": token
         }
 
     except (AuthApiError, AuthError):
-        return JSONResponse(
-            status_code=401,
-            content={"error": "Invalid or expired token"}
+        raise AuthenticationError(
+            401,
+            "Invalid or expired token"
         )
 
+    except AuthenticationError:
+        raise
+
     except Exception:
-        return JSONResponse(
-            status_code=502,
-            content={"error": "Authentication service unavailable"}
+        raise AuthenticationError(
+            502,
+            "Authentication service unavailable"
+        )
+
+
+def format_user_profile(user):
+    created_at = getattr(user, "created_at", None)
+
+    if hasattr(created_at, "isoformat"):
+        created_at = created_at.isoformat()
+
+    return {
+        "id": str(user.id),
+        "email": user.email,
+        "created_at": created_at
+    }
+
+
+# PROTECTED PROFILE
+@app.get("/protected/profile")
+def protected_profile(
+    current: dict = Depends(get_current_user)
+):
+    return format_user_profile(current["user"])
+
+
+# SECOND PROTECTED ROUTE
+@app.get("/protected/dashboard")
+def protected_dashboard(
+    current: dict = Depends(get_current_user)
+):
+    user = current["user"]
+
+    return {
+        "message": "Welcome to your protected dashboard!",
+        "user_id": str(user.id),
+        "email": user.email
+    }
+
+
+# LOGOUT
+@app.post("/auth/logout", status_code=204, response_class=Response)
+def logout(
+    current: dict = Depends(get_current_user)
+):
+    token = current["access_token"]
+
+    try:
+        # Revoke the current user's Supabase session.
+        # The Python SDK sign_out() uses its stored session;
+        # this request uses the JWT supplied for this API request.
+        response = httpx.post(
+            f"{SUPABASE_URL.rstrip('/')}/auth/v1/logout",
+            params={"scope": "local"},
+            headers={
+                "apikey": SUPABASE_KEY,
+                "Authorization": f"Bearer {token}"
+            },
+            timeout=15
+        )
+
+        if response.status_code == 204:
+            return Response(status_code=204)
+
+        if response.status_code == 401:
+            raise AuthenticationError(
+                401,
+                "Invalid or expired token"
+            )
+
+        raise AuthenticationError(
+            502,
+            "Could not complete logout"
+        )
+
+    except httpx.RequestError:
+        raise AuthenticationError(
+            502,
+            "Authentication service unavailable"
         )

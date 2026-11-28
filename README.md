@@ -403,3 +403,15 @@ Supabase email confirmation was disabled temporarily for local testing. Re-enabl
 - Invalid or expired tokens return HTTP 401.
 - Tested valid, invalid and missing token scenarios.
 
+
+### Stage 4 - Authentication Dependency and Logout
+
+- Implemented reusable FastAPI authentication dependency.
+- Added HTTPBearer security configuration.
+- Protected GET /protected/profile.
+- Added protected GET /protected/dashboard.
+- Added POST /auth/logout.
+- Successful logout returns HTTP 204.
+- Valid authentication tested on profile and dashboard.
+- Signup, login, profile, dashboard and logout tested successfully.
+
