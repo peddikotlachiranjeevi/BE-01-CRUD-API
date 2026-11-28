@@ -370,3 +370,21 @@ Do not use `docker compose down -v` when you want to preserve database records.
 ### Learning Outcome
 
 Learned how to containerize a FastAPI application, configure environment variables, separate database operations into a repository, initialize a SQLite database using SQL, and persist application data using Docker volumes.
+
+## BE-03 - Authentication: Signup and Login
+
+### Stage 0 - Supabase Setup
+- Created a Supabase project.
+- Configured Supabase URL and Publishable API key using environment variables.
+- Initialized the Supabase Python client.
+
+### Stage 1 - Signup and Login
+- Implemented POST /auth/signup using Supabase Auth.
+- Implemented POST /auth/login using Supabase password authentication.
+- Added input validation.
+- Added access token and refresh token responses.
+- Tested signup successfully with HTTP 201.
+- Tested login successfully with HTTP 200.
+
+Supabase email confirmation was disabled temporarily for local testing. Re-enable it before using this project with real users.
+

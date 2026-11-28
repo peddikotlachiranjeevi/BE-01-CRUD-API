@@ -4,6 +4,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from supabase_auth.errors import AuthApiError, AuthError
 
 from database import initialize_database
 from repository import SQLiteTaskRepository, TaskRepository
@@ -149,4 +150,166 @@ def delete_task(task_id: int):
         )
 
     return Response(status_code=204)
+
+
+def auth_error_status(error):
+    return (
+        getattr(error, "status_code", None)
+        or getattr(error, "status", None)
+    )
+
+# BE-03 STAGE 1: SIGNUP AND LOGIN
+
+class AuthCredentials(BaseModel):
+    email: Any = None
+    password: Any = None
+
+
+def serialize_auth_user(user):
+    created_at = getattr(user, "created_at", None)
+
+    if hasattr(created_at, "isoformat"):
+        created_at = created_at.isoformat()
+
+    return {
+        "id": str(user.id),
+        "email": user.email,
+        "created_at": created_at
+    }
+
+
+# SIGN UP
+@app.post("/auth/signup")
+def signup(payload: AuthCredentials):
+    email = payload.email
+    password = payload.password
+
+    if (
+        not isinstance(email, str)
+        or not email.strip()
+        or not isinstance(password, str)
+        or not password
+    ):
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Email and password are required"}
+        )
+
+    try:
+        response = supabase.auth.sign_up({
+            "email": email.strip(),
+            "password": password
+        })
+
+        if response.user is None:
+            return JSONResponse(
+                status_code=502,
+                content={"error": "Could not retrieve registered user"}
+            )
+
+        return JSONResponse(
+            status_code=201,
+            content={
+                "user": serialize_auth_user(response.user)
+            }
+        )
+
+    except AuthApiError as error:
+        if auth_error_status(error) == 429:
+            return JSONResponse(
+                status_code=429,
+                content={"error": "Too many signup attempts"}
+            )
+
+        return JSONResponse(
+            status_code=400,
+            content={"error": error.message}
+        )
+
+    except AuthError as error:
+        print(
+            "[SUPABASE AUTH DIAGNOSTIC]",
+            "type=", type(error).__name__,
+            "status=", getattr(error, "status", None),
+            "code=", getattr(error, "code", None),
+            "message=", str(error)
+        )
+        return JSONResponse(
+            status_code=502,
+            content={"error": "Authentication service unavailable"}
+        )
+
+
+# LOG IN
+@app.post("/auth/login")
+def login(payload: AuthCredentials):
+    email = payload.email
+    password = payload.password
+
+    if (
+        not isinstance(email, str)
+        or not email.strip()
+        or not isinstance(password, str)
+        or not password
+    ):
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Email and password are required"}
+        )
+
+    try:
+        response = supabase.auth.sign_in_with_password({
+            "email": email.strip(),
+            "password": password
+        })
+
+        session = response.session
+
+        if session is None:
+            return JSONResponse(
+                status_code=401,
+                content={"error": "Invalid login credentials"}
+            )
+
+        return JSONResponse(
+            status_code=200,
+            content={
+                "access_token": session.access_token,
+                "refresh_token": session.refresh_token,
+                "token_type": session.token_type,
+                "expires_in": session.expires_in
+            }
+        )
+
+    except AuthApiError as error:
+        if auth_error_status(error) == 429:
+            return JSONResponse(
+                status_code=429,
+                content={"error": "Too many login attempts"}
+            )
+
+        if auth_error_status(error) in (400, 401):
+            return JSONResponse(
+                status_code=401,
+                content={"error": "Invalid login credentials"}
+            )
+
+        return JSONResponse(
+            status_code=502,
+            content={"error": "Authentication service unavailable"}
+        )
+
+    except AuthError as error:
+        print(
+            "[SUPABASE AUTH DIAGNOSTIC]",
+            "type=", type(error).__name__,
+            "status=", getattr(error, "status", None),
+            "code=", getattr(error, "code", None),
+            "message=", str(error)
+        )
+        return JSONResponse(
+            status_code=502,
+            content={"error": "Authentication service unavailable"}
+        )
+
 

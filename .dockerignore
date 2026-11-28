@@ -6,3 +6,4 @@ ai-rematch
 tasks.db
 *.png
 .env
+.env.txt
