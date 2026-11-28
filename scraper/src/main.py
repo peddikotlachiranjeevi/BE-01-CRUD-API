@@ -1,10 +1,11 @@
 ﻿"""
 BE-05: The Polite Scraper
-Stage 3: Extract raw details from all 60 book pages.
+Stage 5: Handle failures, retry temporary errors, and report runs.
 """
 
 import json
 import re
+import subprocess
 import sys
 import time
 from datetime import datetime, timezone
@@ -16,278 +17,283 @@ import requests
 from bs4 import BeautifulSoup
 
 
-SCRAPER_DIR = Path(__file__).resolve().parents[1]
-CACHE_DIR = SCRAPER_DIR / "cache"
-DETAIL_CACHE_DIR = CACHE_DIR / "book-details"
-OUTPUT_DIR = SCRAPER_DIR / "output"
-RAW_OUTPUT_FILE = OUTPUT_DIR / "raw-books.json"
+ROOT = Path(__file__).resolve().parents[1]
+CACHE = ROOT / "cache"
+DETAIL_CACHE = CACHE / "book-details"
+OUTPUT = ROOT / "output"
 
-PAGE_URL = "https://books.toscrape.com/"
-TIMEOUT_SECONDS = 15
-MIN_REQUEST_INTERVAL = 0.5
-MAX_CATALOGUE_PAGES = 3
+RAW_FILE = OUTPUT / "raw-books.json"
+BOOKS_FILE = OUTPUT / "books.json"
+ERRORS_FILE = OUTPUT / "errors.json"
+REPORT_FILE = OUTPUT / "run-report.json"
 
+BASE_URL = "https://books.toscrape.com/"
 USER_AGENT = (
     "FlyRankInternship-A9/1.0 "
     "(+https://github.com/peddikotlachiranjeevi/BE-01-CRUD-API)"
 )
 
-_last_request_finished = None
+TIMEOUT = 15
+MIN_DELAY = 0.5
+
+LAST_REQUEST = None
+STATS = {
+    "pages_fetched": 0,
+    "cache_hits": 0,
+    "request_attempts": 0,
+}
 
 
-def fetch_or_load(url: str, cache_file: Path) -> bytes:
-    """Load cached HTML or politely fetch and cache the page."""
+def fetch_or_load(url, cache_file):
+    """Read cache or fetch politely, retrying timeout/5xx once."""
 
-    global _last_request_finished
+    global LAST_REQUEST
 
     if cache_file.exists():
-        html_content = cache_file.read_bytes()
+        STATS["cache_hits"] += 1
         print(f"CACHE HIT: {url}")
-        return html_content
+        return cache_file.read_bytes()
 
-    if _last_request_finished is not None:
-        elapsed = time.monotonic() - _last_request_finished
-        remaining = MIN_REQUEST_INTERVAL - elapsed
+    for attempt in range(2):
+        if LAST_REQUEST is not None:
+            elapsed = time.monotonic() - LAST_REQUEST
+            if elapsed < MIN_DELAY:
+                time.sleep(MIN_DELAY - elapsed)
 
-        if remaining > 0:
-            time.sleep(remaining)
+        try:
+            print(f"FETCH: {url} (attempt {attempt + 1})")
 
-    print(f"FETCH: {url}")
+            STATS["request_attempts"] += 1
+            response = requests.get(
+                url,
+                headers={"User-Agent": USER_AGENT},
+                timeout=TIMEOUT,
+            )
+            LAST_REQUEST = time.monotonic()
 
-    response = requests.get(
-        url,
-        headers={"User-Agent": USER_AGENT},
-        timeout=TIMEOUT_SECONDS,
-    )
+            if response.status_code == 200:
+                content = response.content
+                cache_file.parent.mkdir(parents=True, exist_ok=True)
+                cache_file.write_bytes(content)
+                STATS["pages_fetched"] += 1
+                return content
 
-    _last_request_finished = time.monotonic()
+            if 500 <= response.status_code <= 599 and attempt == 0:
+                print("Temporary server error. Retrying once...")
+                time.sleep(1)
+                continue
 
-    if response.status_code != 200:
-        raise requests.HTTPError(
-            f"Expected HTTP 200 but received {response.status_code}: {url}",
-            response=response,
-        )
-
-    html_content = response.content
-
-    cache_file.parent.mkdir(parents=True, exist_ok=True)
-    cache_file.write_bytes(html_content)
-
-    print(
-        f"HTTP status: {response.status_code} | "
-        f"response_size_bytes: {len(html_content)}"
-    )
-
-    return html_content
-
-
-def discover_book_sources() -> list[dict]:
-    """
-    Read the three cached catalogue pages.
-    Keep each book's originating catalogue page as provenance.
-    """
-
-    catalogue_url = PAGE_URL
-    discovered = {}
-
-    for page_number in range(1, MAX_CATALOGUE_PAGES + 1):
-        cache_file = CACHE_DIR / f"catalogue-page-{page_number}.html"
-
-        if not cache_file.exists():
-            raise FileNotFoundError(
-                f"Missing {cache_file}. Run Stage 2 first."
+            response.raise_for_status()
+            raise requests.HTTPError(
+                f"Unexpected HTTP status: {response.status_code}"
             )
 
-        html_content = cache_file.read_bytes()
-        soup = BeautifulSoup(html_content, "html.parser")
+        except requests.Timeout:
+            LAST_REQUEST = time.monotonic()
+
+            if attempt == 0:
+                print("Request timed out. Retrying once...")
+                time.sleep(1)
+                continue
+            raise
+
+    raise RuntimeError(f"Request failed after retry: {url}")
+
+
+def detail_cache_path(url):
+    slug = PurePosixPath(urlparse(url).path).parent.name
+    slug = re.sub(r"[^A-Za-z0-9_-]", "_", slug or "book")
+    return DETAIL_CACHE / f"{slug}.html"
+
+
+def discover_books():
+    """Discover books by following the first three Next links."""
+
+    catalogue_url = BASE_URL
+    books = {}
+
+    for page_number in range(1, 4):
+        cache_file = CACHE / f"catalogue-page-{page_number}.html"
+        html = fetch_or_load(catalogue_url, cache_file)
+        soup = BeautifulSoup(html, "html.parser")
 
         for link in soup.select("article.product_pod h3 a"):
             href = link.get("href")
-
             if href:
-                product_url = urljoin(catalogue_url, href)
-
-                discovered.setdefault(
-                    product_url,
-                    {
-                        "product_url": product_url,
-                        "source_page": catalogue_url,
-                    },
+                url = urljoin(catalogue_url, href)
+                books.setdefault(
+                    url,
+                    {"product_url": url, "source_page": catalogue_url},
                 )
 
-        if page_number < MAX_CATALOGUE_PAGES:
+        if page_number < 3:
             next_link = soup.select_one("li.next a")
-
             if not next_link or not next_link.get("href"):
                 raise RuntimeError(
-                    f"Next link missing on catalogue page {page_number}"
+                    f"Next link missing on page {page_number}"
                 )
-
             catalogue_url = urljoin(
-                catalogue_url,
-                next_link["href"],
+                catalogue_url, next_link["href"]
             )
 
-    return list(discovered.values())
+    return list(books.values())
 
 
-def make_detail_cache_path(product_url: str) -> Path:
-    """Create a stable cache filename from the book's URL."""
-
-    parsed_path = PurePosixPath(urlparse(product_url).path)
-    slug = parsed_path.parent.name or "book"
-    safe_slug = re.sub(r"[^A-Za-z0-9_-]", "_", slug)
-
-    return DETAIL_CACHE_DIR / f"{safe_slug}.html"
-
-
-def get_required_text(
-    container: BeautifulSoup,
-    selector: str,
-    field_name: str,
-) -> str:
-    """Extract a required field or report a clear parsing error."""
-
+def required_text(container, selector, field):
     element = container.select_one(selector)
-
     if element is None:
-        raise ValueError(f"Required field missing: {field_name}")
+        raise ValueError(f"Missing field: {field}")
 
     value = element.get_text(" ", strip=True)
-
     if not value:
-        raise ValueError(f"Required field is empty: {field_name}")
+        raise ValueError(f"Empty field: {field}")
 
     return value
 
 
-def extract_book(
-    book_source: dict,
-) -> dict:
-    """Fetch a book detail page and extract the eight raw fields."""
+def extract_book(source):
+    url = source["product_url"]
+    html = fetch_or_load(url, detail_cache_path(url))
+    soup = BeautifulSoup(html, "html.parser")
 
-    product_url = book_source["product_url"]
-    cache_file = make_detail_cache_path(product_url)
+    product = soup.select_one(".product_main")
+    if product is None:
+        raise ValueError("Product details section missing")
 
-    html_content = fetch_or_load(product_url, cache_file)
-    soup = BeautifulSoup(html_content, "html.parser")
+    rating = product.select_one(".star-rating")
+    if rating is None:
+        raise ValueError("Rating missing")
 
-    product_main = soup.select_one(".product_main")
-
-    if product_main is None:
-        raise ValueError(f"Product details section missing: {product_url}")
-
-    title = get_required_text(product_main, "h1", "title")
-    price_text = get_required_text(
-        product_main, ".price_color", "price_text"
-    )
-    availability_text = get_required_text(
-        product_main, ".availability", "availability_text"
-    )
-
-    rating_element = product_main.select_one(".star-rating")
-
-    if rating_element is None:
-        raise ValueError(f"Rating missing: {product_url}")
-
-    rating_classes = rating_element.get("class", [])
     rating_values = [
-        item for item in rating_classes if item != "star-rating"
+        value for value in rating.get("class", [])
+        if value != "star-rating"
     ]
-
     if not rating_values:
-        raise ValueError(f"Rating value missing: {product_url}")
-
-    rating_text = rating_values[0]
-
-    description_heading = soup.select_one("#product_description")
+        raise ValueError("Rating value missing")
 
     description = None
-
-    if description_heading is not None:
-        description_element = description_heading.find_next_sibling("p")
-
-        if description_element is not None:
-            description = description_element.get_text(
-                " ", strip=True
-            ) or None
-
-    fetched_at = (
-        datetime.now(timezone.utc)
-        .isoformat()
-        .replace("+00:00", "Z")
-    )
+    heading = soup.select_one("#product_description")
+    if heading:
+        paragraph = heading.find_next_sibling("p")
+        if paragraph:
+            description = paragraph.get_text(" ", strip=True) or None
 
     return {
-        "title": title,
-        "product_url": product_url,
-        "price_text": price_text,
-        "availability_text": availability_text,
-        "rating_text": rating_text,
+        "title": required_text(product, "h1", "title"),
+        "product_url": url,
+        "price_text": required_text(product, ".price_color", "price"),
+        "availability_text": required_text(
+            product, ".availability", "availability"
+        ),
+        "rating_text": rating_values[0],
         "description": description,
-        "source_page": book_source["source_page"],
-        "fetched_at": fetched_at,
+        "source_page": source["source_page"],
+        "fetched_at": datetime.now(timezone.utc).isoformat(),
     }
 
 
+def load_json_count(path):
+    if not path.exists():
+        return 0
+    return len(json.loads(path.read_text(encoding="utf-8")))
+
+
 def main():
+    started = datetime.now(timezone.utc)
+    start_clock = time.monotonic()
+    failed_pages = []
+    records = []
+
+    test_failure = "--test-failure" in sys.argv
+
     print("BE-05 Polite Scraper")
-    print("Stage 3: Extract book details")
+    print("Stage 5: Failure handling and run report")
 
     try:
-        book_sources = discover_book_sources()
+        sources = discover_books()
+        print(f"Discovered books: {len(sources)}")
 
-        print(f"\nDiscovered unique books: {len(book_sources)}")
-
-        if len(book_sources) != 60:
+        if len(sources) != 60:
             raise RuntimeError(
-                f"Expected 60 unique books, found {len(book_sources)}"
+                f"Expected 60 unique books, found {len(sources)}"
             )
 
-        raw_records = []
+        for index, source in enumerate(sources, start=1):
+            print(f"\nBook {index}/60")
 
-        for index, book_source in enumerate(book_sources, start=1):
-            print(f"\nProcessing book {index}/60")
+            try:
+                records.append(extract_book(source))
+            except Exception as error:
+                print(f"FAILED: {source['product_url']} — {error}")
+                failed_pages.append({
+                    "url": source["product_url"],
+                    "reason": str(error),
+                })
 
-            record = extract_book(book_source)
-            raw_records.append(record)
+        if test_failure:
+            fake_url = (
+                BASE_URL
+                + "catalogue/a9-stage5-test-missing-book_0000/index.html"
+            )
+            print("\n--- TESTING ONE BROKEN PAGE ---")
 
-            print(f"Extracted: {record['title']}")
+            try:
+                fetch_or_load(fake_url, detail_cache_path(fake_url))
+                raise RuntimeError(
+                    "Test URL unexpectedly returned successfully."
+                )
+            except requests.RequestException as error:
+                print(f"Expected test failure captured: {error}")
+                failed_pages.append({
+                    "url": fake_url,
+                    "reason": str(error),
+                })
 
-        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        OUTPUT.mkdir(parents=True, exist_ok=True)
 
-        RAW_OUTPUT_FILE.write_text(
-            json.dumps(
-                raw_records,
-                indent=2,
-                ensure_ascii=False,
-            ),
+        RAW_FILE.write_text(
+            json.dumps(records, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
 
-        print("\n--- STAGE 3 CHECKPOINT ---")
-        print(f"detail_pages={len(raw_records)}")
-        print(f"raw_records={len(raw_records)}")
-        print(f"output_file={RAW_OUTPUT_FILE}")
-
-        print("\n--- ONE COMPLETE RAW RECORD ---")
-        print(
-            json.dumps(
-                raw_records[0],
-                indent=2,
-                ensure_ascii=False,
-            )
+        # Run the existing Stage 4 validator.
+        validator = ROOT / "src" / "validate.py"
+        subprocess.run(
+            [sys.executable, str(validator)],
+            check=True,
         )
 
-        print("\nStage 3 extraction completed successfully.")
+        valid_count = load_json_count(BOOKS_FILE)
+        invalid_count = load_json_count(ERRORS_FILE)
 
-    except (
-        requests.RequestException,
-        OSError,
-        RuntimeError,
-        ValueError,
-    ) as error:
-        print(f"\nERROR: {error}", file=sys.stderr)
+        duration = round(time.monotonic() - start_clock, 2)
+
+        report = {
+            "started_at": started.isoformat(),
+            "duration_seconds": duration,
+            "pages_fetched": STATS["pages_fetched"],
+            "cache_hits": STATS["cache_hits"],
+            "request_attempts": STATS["request_attempts"],
+            "valid_records": valid_count,
+            "invalid_records": invalid_count,
+            "failed_pages": len(failed_pages),
+            "failed_page_details": failed_pages,
+        }
+
+        REPORT_FILE.write_text(
+            json.dumps(report, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+        print("\n--- STAGE 5 RUN REPORT ---")
+        print(json.dumps(report, indent=2))
+        print("\nRun report saved:", REPORT_FILE)
+
+        if test_failure:
+            print("\nFailure-handling test completed.")
+
+    except Exception as error:
+        print(f"FATAL ERROR: {error}", file=sys.stderr)
         raise SystemExit(1)
 
 
