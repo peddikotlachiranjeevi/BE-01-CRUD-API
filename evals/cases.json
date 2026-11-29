@@ -1,0 +1,42 @@
+﻿[
+  {
+    "id": 1,
+    "text": "I was charged twice for my subscription and need a refund urgently.",
+    "expected_category": "billing"
+  },
+  {
+    "id": 2,
+    "text": "Please send me the invoice for my latest payment.",
+    "expected_category": "billing"
+  },
+  {
+    "id": 3,
+    "text": "The application crashes every time I open the dashboard.",
+    "expected_category": "bug"
+  },
+  {
+    "id": 4,
+    "text": "I get an error when saving my task.",
+    "expected_category": "bug"
+  },
+  {
+    "id": 5,
+    "text": "Please add an export to CSV feature.",
+    "expected_category": "feature"
+  },
+  {
+    "id": 6,
+    "text": "I would like a dark mode feature.",
+    "expected_category": "feature"
+  },
+  {
+    "id": 7,
+    "text": "Hello, I have a general question.",
+    "expected_category": "other"
+  },
+  {
+    "id": 8,
+    "text": "Can someone help me understand my account?",
+    "expected_category": "other"
+  }
+]

@@ -1,4 +1,4 @@
-# Task API — FastAPI CRUD Project
+﻿# Task API â€” FastAPI CRUD Project
 
 A simple REST API built using **Python** and **FastAPI** to create, read, update, and delete tasks.
 
@@ -25,13 +25,13 @@ A simple REST API built using **Python** and **FastAPI** to create, read, update
 
 ```text
 BE-01-CRUD-API/
-│
-├── .venv/
-├── main.py
-├── requirements.txt
-├── .gitignore
-├── README.md
-└── swagger-screenshot.png
+â”‚
+â”œâ”€â”€ .venv/
+â”œâ”€â”€ main.py
+â”œâ”€â”€ requirements.txt
+â”œâ”€â”€ .gitignore
+â”œâ”€â”€ README.md
+â””â”€â”€ swagger-screenshot.png
 ```
 
 ## Installation and Setup
@@ -181,7 +181,7 @@ This project currently uses an in-memory Python list to store tasks. Data is tem
 
 **Chiranjeevi**
 
-Backend AI Engineering — BE-01: Build Your First CRUD API
+Backend AI Engineering â€” BE-01: Build Your First CRUD API
 
 ## Stage 7 - AI Rematch
 
@@ -426,3 +426,15 @@ Supabase email confirmation was disabled temporarily for local testing. Re-enabl
 
 ![Swagger Authentication Screenshot](swagger-auth-screenshot.png)
 
+
+## Latest real evaluation update
+
+Date: 2026-11-29
+Provider: OpenRouter
+Model route: openrouter/free
+Prompt version: triage-v1
+Real evaluation: 7/8 (87.5%).
+
+Case 8 returned HTTP 422 after one repair attempt because the model output did not pass schema validation. The invalid result was quarantined rather than returned to the caller. This demonstrates the endpoint's fail-closed behavior.
+
+The eight automated endpoint tests passed separately.

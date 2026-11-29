@@ -1,4 +1,4 @@
-﻿from typing import Any
+from typing import Any
 import httpx
 
 from fastapi import Depends, FastAPI, Header, Request, Response
@@ -41,7 +41,7 @@ async def validation_exception_handler(
 ):
     return JSONResponse(
         status_code=400,
-        content={"error": "Invalid request body"}
+        content={"error": "Invalid request body", "fields": sorted({str(e["loc"][-1]) for e in exc.errors() if e.get("loc")})}
     )
 
 
@@ -473,3 +473,7 @@ def logout(
             502,
             "Authentication service unavailable"
         )
+
+
+from llm_triage import router as llm_triage_router
+app.include_router(llm_triage_router)

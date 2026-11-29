@@ -1,0 +1,60 @@
+{
+  "date": "2026-11-29T17:59:11.471729+00:00",
+  "prompt_version": "triage-v1",
+  "provider": "OpenRouter",
+  "model": "openrouter/free",
+  "mode": "real",
+  "total_cases": 8,
+  "correct": 7,
+  "score_percent": 87.5,
+  "results": [
+    {
+      "id": 1,
+      "expected": "billing",
+      "actual": "billing",
+      "passed": true
+    },
+    {
+      "id": 2,
+      "expected": "billing",
+      "actual": "billing",
+      "passed": true
+    },
+    {
+      "id": 3,
+      "expected": "bug",
+      "actual": "bug",
+      "passed": true
+    },
+    {
+      "id": 4,
+      "expected": "bug",
+      "actual": "bug",
+      "passed": true
+    },
+    {
+      "id": 5,
+      "expected": "feature",
+      "actual": "feature",
+      "passed": true
+    },
+    {
+      "id": 6,
+      "expected": "feature",
+      "actual": "feature",
+      "passed": true
+    },
+    {
+      "id": 7,
+      "expected": "other",
+      "actual": "other",
+      "passed": true
+    },
+    {
+      "id": 8,
+      "expected": "other",
+      "actual": "HTTP 422",
+      "passed": false
+    }
+  ]
+}

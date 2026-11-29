@@ -8,3 +8,5 @@ tasks.db-shm
 tasks.db-wal
 .env
 .env.txt
+logs/quarantine.jsonl
+*.pyc
