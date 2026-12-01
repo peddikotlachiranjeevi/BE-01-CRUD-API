@@ -20,3 +20,11 @@ def create_tables():
                 url TEXT NOT NULL UNIQUE
             )
         """)
+
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS reports (
+                id TEXT PRIMARY KEY,
+                path TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
